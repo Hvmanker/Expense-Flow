@@ -1,5 +1,16 @@
 import { Request, Response } from 'express';
+import { z } from 'zod';
+import { SyncPushPayloadSchema } from '@expenseflow/shared-types';
 import { SyncService } from './sync.service.js';
+
+const SyncPullRequestSchema = z.object({
+  lastSyncTimestamp: z
+    .string()
+    .refine((val) => val === '' || !Number.isNaN(Date.parse(val)), {
+      message: 'lastSyncTimestamp must be a valid ISO timestamp',
+    })
+    .optional(),
+});
 
 export class SyncController {
   private service = new SyncService();
@@ -12,13 +23,13 @@ export class SyncController {
         return;
       }
 
-      const { changes } = req.body;
-      if (!Array.isArray(changes)) {
-        res.status(400).json({ success: false, error: 'Invalid changes array' });
+      const parsed = SyncPushPayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: 'Invalid sync push payload', details: parsed.error.format() });
         return;
       }
 
-      const result = await this.service.processPushChanges(userId, changes);
+      const result = await this.service.processPushChanges(userId, parsed.data.changes);
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Internal server error' });
@@ -33,8 +44,13 @@ export class SyncController {
         return;
       }
 
-      const { lastSyncTimestamp } = req.body;
-      const result = await this.service.getPullDeltas(userId, lastSyncTimestamp);
+      const parsed = SyncPullRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: 'Invalid lastSyncTimestamp', details: parsed.error.format() });
+        return;
+      }
+
+      const result = await this.service.getPullDeltas(userId, parsed.data.lastSyncTimestamp || '');
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Internal server error' });

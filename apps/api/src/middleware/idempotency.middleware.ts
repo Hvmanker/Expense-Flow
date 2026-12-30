@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import { createHash, randomUUID } from 'crypto';
+import jwt from 'jsonwebtoken';
 import { getRedisClient, isRedisConnected } from '../redis/client.js';
+import { env } from '../config/env.js';
+import { AuthenticatedUser } from './auth.middleware.js';
 import { logger } from '@expenseflow/logger';
 
 interface CachedResponse {
@@ -55,6 +58,33 @@ function pruneMemoryFallback() {
   }
 }
 
+function resolveIdempotencyScope(req: Request): string | null {
+  if (req.user?.id) {
+    return `user:${req.user.id}`;
+  }
+
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split(' ')[1];
+    try {
+      const decoded = jwt.verify(token, env.JWT_SECRET) as AuthenticatedUser;
+      if (decoded?.id) {
+        return `user:${decoded.id}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  const deviceToken = req.headers['x-device-token'];
+  if (typeof deviceToken === 'string' && deviceToken.length > 0) {
+    return `device:${createHash('sha256').update(deviceToken).digest('hex')}`;
+  }
+
+  return 'anonymous';
+}
+
 export async function idempotencyMiddleware(
   req: Request,
   res: Response,
@@ -71,9 +101,14 @@ export async function idempotencyMiddleware(
     return;
   }
 
-  const userId = req.user?.id || 'anonymous';
+  const scope = resolveIdempotencyScope(req);
+  if (scope === null) {
+    next();
+    return;
+  }
+
   const path = req.originalUrl || req.url || 'default';
-  const cacheKey = `idempotency:${userId}:${req.method}:${path}:${idempotencyKey}`;
+  const cacheKey = `idempotency:${scope}:${req.method}:${path}:${idempotencyKey}`;
   const lockKey = `${cacheKey}:lock`;
   const lockOwnerToken = randomUUID();
   const requestHash = hashRequestBody(req.body);
@@ -154,6 +189,7 @@ export async function idempotencyMiddleware(
   // 2. Intercept response to store result
   const originalJson = res.json.bind(res);
   let released = false;
+  let jsonHandled = false;
   const releaseLock = () => {
     if (released) return;
     released = true;
@@ -167,8 +203,16 @@ export async function idempotencyMiddleware(
       }
     }
   };
+  const releaseIfUnhandled = () => {
+    if (!jsonHandled) {
+      releaseLock();
+    }
+  };
+  res.once?.('finish', releaseIfUnhandled);
+  res.once?.('close', releaseIfUnhandled);
 
   res.json = function (body: any): Response {
+    jsonHandled = true;
     // Cache only successful responses. Client errors remain retryable after correction.
     if (res.statusCode >= 200 && res.statusCode < 400) {
       const payload: CachedResponse = {

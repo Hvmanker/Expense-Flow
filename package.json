@@ -4,7 +4,7 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev --concurrency 15",
-    "lint": "turbo run lint",
+    "lint": "node -e \"const fs=require('fs'),path=require('path'),ts=require('typescript'),root=process.env.EXPENSEFLOW_LINT_ROOT||'.',errs=[],skip=new Set(['node_modules','.next','dist','.turbo','.expo']);let n=0,c=0;function walk(d){if(!fs.existsSync(d))return;for(const e of fs.readdirSync(d,{withFileTypes:true})){if(skip.has(e.name))continue;const f=path.join(d,e.name);if(e.isDirectory()){walk(f);continue;}if(e.name==='package.json'||e.name==='tsconfig.json'){c++;try{JSON.parse(fs.readFileSync(f,'utf8'));}catch(err){errs.push(f+': invalid JSON: '+err.message);}}else if(/\\.(ts|tsx|js|mjs|cjs)$/.test(e.name)){n++;const s=fs.readFileSync(f,'utf8');if(/^(<{7}|={7}|>{7})/m.test(s))errs.push(f+': conflict marker');const sf=ts.createSourceFile(f,s,ts.ScriptTarget.Latest,true);const isTest=/\\.(test|spec)\\.(ts|tsx|js|mjs)$/.test(e.name);(function visit(node){if(ts.isDebuggerStatement(node))errs.push(f+': debugger statement');if(isTest&&ts.isPropertyAccessExpression(node)&&node.name.text==='only'&&ts.isIdentifier(node.expression)&&['it','describe','test'].includes(node.expression.text))errs.push(f+': focused '+node.expression.text+'.only');ts.forEachChild(node,visit);})(sf);}}}walk(path.join(root,'apps'));walk(path.join(root,'packages'));if(errs.length){console.error(errs.join('\\n'));process.exit(1);}console.log('Linted '+n+' source files and '+c+' configs across workspaces (0 errors)');\" && turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\""
@@ -23,8 +23,9 @@
   "pnpm": {
     "overrides": {
       "compression": "1.8.2",
+      "cross-spawn": "7.1.2",
       "fast-xml-parser": "5.7.0",
-      "joi": "17.13.8",
+      "joi": "17.13.9",
       "proxy-addr": "2.0.8",
       "qs": "6.16.0",
       "shell-quote": "1.11.0",

@@ -26,7 +26,7 @@ export interface ITransactionDocument extends Document {
     reasoning?: string;
   };
   aiConfidence?: number;
-  status: 'PENDING_APPROVAL' | 'CONFIRMED' | 'IGNORED' | 'FLAGGED';
+  status: 'PENDING_APPROVAL' | 'CONFIRMED' | 'IGNORED' | 'FLAGGED' | 'ARCHIVED';
   syncStatus: 'SYNCED' | 'PENDING';
   metadata?: Record<string, any>;
   createdAt: Date;
@@ -62,7 +62,7 @@ const TransactionSchema = new Schema<ITransactionDocument>(
     aiConfidence: { type: Number },
     status: {
       type: String,
-      enum: ['PENDING_APPROVAL', 'CONFIRMED', 'IGNORED', 'FLAGGED'],
+      enum: ['PENDING_APPROVAL', 'CONFIRMED', 'IGNORED', 'FLAGGED', 'ARCHIVED'],
       default: 'PENDING_APPROVAL',
       index: true,
     },

@@ -1,3 +1,4 @@
+import { generateFingerprint } from '@expenseflow/parser-engine';
 import { executeSql } from '../db/client';
 import { enqueueChange } from './sync-queue-store';
 
@@ -51,6 +52,14 @@ export async function getTotalConfirmedSpend(): Promise<number> {
   return rows[0]?.total || 0;
 }
 
+async function getTransactionFingerprint(id: string): Promise<string | undefined> {
+  const rows = await executeSql<{ fingerprint?: string }>(
+    `SELECT fingerprint FROM transactions WHERE id = ? LIMIT 1;`,
+    [id]
+  );
+  return rows[0]?.fingerprint;
+}
+
 export async function confirmTransaction(
   id: string,
   category: string,
@@ -64,12 +73,15 @@ export async function confirmTransaction(
     [category, purpose, now, id]
   );
 
+  const fingerprint = await getTransactionFingerprint(id);
+
   // Enqueue for background delta sync
   await enqueueChange('TRANSACTION', 'UPDATE', id, {
     status: 'CONFIRMED',
     category,
     purpose,
     updatedAt: now,
+    ...(fingerprint ? { fingerprint } : {}),
   });
 }
 
@@ -82,16 +94,29 @@ export async function ignoreTransaction(id: string): Promise<void> {
     [now, id]
   );
 
+  const fingerprint = await getTransactionFingerprint(id);
+
   await enqueueChange('TRANSACTION', 'UPDATE', id, {
     status: 'IGNORED',
     updatedAt: now,
+    ...(fingerprint ? { fingerprint } : {}),
   });
 }
 
 export async function insertCapturedSMSTransaction(parsed: any): Promise<string> {
   const id = `tx-local-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const now = new Date().toISOString();
-  const fingerprint = `${parsed.bank || 'BANK'}_${parsed.amount || 0}_${parsed.occurredAt || now}_${parsed.accountMasked || ''}_${parsed.merchant || ''}`;
+  const amount = parsed.amount || 0;
+  const merchant = parsed.merchant || 'Unknown Merchant';
+  const paymentMethod = parsed.paymentMethod || 'OTHER';
+  const occurredAt = parsed.occurredAt || now;
+  const fingerprint = generateFingerprint({
+    amount,
+    merchant,
+    reference: parsed.reference,
+    occurredAt,
+    paymentMethod,
+  });
 
   await executeSql(
     `INSERT OR IGNORE INTO transactions (
@@ -101,14 +126,14 @@ export async function insertCapturedSMSTransaction(parsed: any): Promise<string>
     [
       id,
       fingerprint,
-      parsed.amount || 0,
+      amount,
       'INR',
-      parsed.merchant || 'Unknown Merchant',
+      merchant,
       parsed.bank || 'Unknown Bank',
-      parsed.paymentMethod || 'OTHER',
+      paymentMethod,
       parsed.accountMasked || null,
       parsed.reference || null,
-      parsed.occurredAt || now,
+      occurredAt,
       now,
       now,
     ]
@@ -118,12 +143,12 @@ export async function insertCapturedSMSTransaction(parsed: any): Promise<string>
   await enqueueChange('TRANSACTION', 'CREATE', id, {
     id,
     fingerprint,
-    amount: parsed.amount || 0,
+    amount,
     currency: 'INR',
-    merchant: parsed.merchant || 'Unknown Merchant',
+    merchant,
     bank: parsed.bank || 'Unknown Bank',
-    paymentMethod: parsed.paymentMethod || 'OTHER',
-    occurredAt: parsed.occurredAt || now,
+    paymentMethod,
+    occurredAt,
     status: 'PENDING_APPROVAL',
   });
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AuthController } from './auth.controller.js';
-import { authenticateJWT } from '../../middleware/auth.middleware.js';
+import { authenticateJWT, requireRole } from '../../middleware/auth.middleware.js';
 
 const router = Router();
 const controller = new AuthController();
@@ -13,6 +13,6 @@ router.post('/magic-link/verify', controller.verifyMagicLink);
 router.post('/login', controller.login);
 
 // Device token registration (Protected)
-router.post('/device-token', authenticateJWT, controller.registerDeviceToken);
+router.post('/device-token', authenticateJWT, requireRole(['USER', 'ADMIN']), controller.registerDeviceToken);
 
 export default router;

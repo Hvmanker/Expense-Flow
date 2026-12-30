@@ -19,6 +19,17 @@ function pickAllowedFields(payload: Record<string, any>, allowedKeys: readonly s
   return result;
 }
 
+function resolveTransactionFilter(item: SyncQueueItem, userObjectId: Types.ObjectId): Record<string, any> | null {
+  if (Types.ObjectId.isValid(item.entityId)) {
+    return { _id: item.entityId, userId: userObjectId };
+  }
+  const fingerprint = item.payload?.fingerprint;
+  if (typeof fingerprint === 'string' && fingerprint.length > 0) {
+    return { fingerprint, userId: userObjectId };
+  }
+  return null;
+}
+
 export class SyncService {
   async processPushChanges(userId: string, changes: SyncQueueItem[]) {
     const syncedIds: string[] = [];
@@ -29,9 +40,14 @@ export class SyncService {
       try {
         if (item.entityType === 'TRANSACTION') {
           if (item.operation === 'UPDATE') {
+            const filter = resolveTransactionFilter(item, userObjectId);
+            if (!filter) {
+              conflicts.push({ queueId: item.queueId, error: 'Invalid transaction identifier and missing fingerprint' });
+              continue;
+            }
             const safePayload = pickAllowedFields(item.payload, ALLOWED_UPDATE_FIELDS);
-            await TransactionModel.findOneAndUpdate(
-              { _id: item.entityId, userId: userObjectId },
+            const updated = await TransactionModel.findOneAndUpdate(
+              filter,
               {
                 $set: {
                   ...safePayload,
@@ -40,22 +56,43 @@ export class SyncService {
                 },
               }
             );
+            if (!updated) {
+              conflicts.push({ queueId: item.queueId, error: 'Transaction not found' });
+              continue;
+            }
             syncedIds.push(item.queueId);
           } else if (item.operation === 'CREATE') {
             const safePayload = pickAllowedFields(item.payload, ALLOWED_CREATE_FIELDS);
-            await TransactionModel.create({
-              ...safePayload,
-              userId: userObjectId,
-              syncStatus: 'SYNCED',
-              createdAt: new Date(),
-              updatedAt: new Date(),
-            });
-            syncedIds.push(item.queueId);
+            try {
+              await TransactionModel.create({
+                ...safePayload,
+                userId: userObjectId,
+                syncStatus: 'SYNCED',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              });
+              syncedIds.push(item.queueId);
+            } catch (createErr: any) {
+              if (createErr?.code === 11000) {
+                syncedIds.push(item.queueId);
+              } else {
+                throw createErr;
+              }
+            }
           } else if (item.operation === 'DELETE') {
-            await TransactionModel.findOneAndUpdate(
-              { _id: item.entityId, userId: userObjectId },
+            const filter = resolveTransactionFilter(item, userObjectId);
+            if (!filter) {
+              conflicts.push({ queueId: item.queueId, error: 'Invalid transaction identifier and missing fingerprint' });
+              continue;
+            }
+            const deleted = await TransactionModel.findOneAndUpdate(
+              filter,
               { $set: { status: 'ARCHIVED', syncStatus: 'SYNCED' } }
             );
+            if (!deleted) {
+              conflicts.push({ queueId: item.queueId, error: 'Transaction not found' });
+              continue;
+            }
             syncedIds.push(item.queueId);
           }
         }

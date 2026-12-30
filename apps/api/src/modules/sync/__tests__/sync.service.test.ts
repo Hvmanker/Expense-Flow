@@ -101,4 +101,143 @@ describe('SyncService - Mass-Assignment and Allowlist Security', () => {
     // userId must be the authenticated userObjectId, NOT the client-provided spoofed-user-id
     expect(createCallArgs.userId.toString()).toBe(mockUserId);
   });
+
+  it('should resolve local-id UPDATE by fingerprint without ObjectId CastError and report missing docs as conflicts', async () => {
+    const findOneAndUpdateSpy = vi
+      .spyOn(TransactionModel, 'findOneAndUpdate')
+      .mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439012' } as any)
+      .mockResolvedValueOnce(null as any);
+
+    const changes: SyncQueueItem[] = [
+      {
+        queueId: 'q-local-update-1',
+        entityId: 'tx-local-1730000000-42',
+        entityType: 'TRANSACTION',
+        operation: 'UPDATE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          fingerprint: 'sha256-fp-local-1',
+          status: 'CONFIRMED',
+          category: 'Food & Dining',
+        },
+      },
+      {
+        queueId: 'q-missing-update-2',
+        entityId: '507f1f77bcf86cd799439099',
+        entityType: 'TRANSACTION',
+        operation: 'UPDATE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          status: 'CONFIRMED',
+        },
+      },
+    ];
+
+    const result = await syncService.processPushChanges(mockUserId, changes);
+
+    expect(result.syncedIds).toEqual(['q-local-update-1']);
+    expect(result.conflicts).toHaveLength(1);
+    expect(result.conflicts[0].queueId).toBe('q-missing-update-2');
+    expect(findOneAndUpdateSpy.mock.calls[0][0]).toEqual({
+      fingerprint: 'sha256-fp-local-1',
+      userId: expect.anything(),
+    });
+  });
+
+  it('should treat duplicate-fingerprint CREATE (E11000) as idempotent success and include ARCHIVED in schema enum', async () => {
+    const dupErr = Object.assign(new Error('E11000 duplicate key error'), { code: 11000 });
+    vi.spyOn(TransactionModel, 'create').mockRejectedValueOnce(dupErr);
+
+    const statusEnum = (TransactionModel.schema.path('status') as any)?.enumValues ?? [];
+    expect(statusEnum).toContain('ARCHIVED');
+
+    const result = await syncService.processPushChanges(mockUserId, [
+      {
+        queueId: 'q-dup-create-1',
+        entityId: 'tx-local-dup',
+        entityType: 'TRANSACTION',
+        operation: 'CREATE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          fingerprint: 'existing-fp-1',
+          amount: 250,
+          merchant: 'Zomato',
+          bank: 'HDFC',
+          paymentMethod: 'UPI',
+          occurredAt: new Date().toISOString(),
+        },
+      },
+    ]);
+
+    expect(result.syncedIds).toEqual(['q-dup-create-1']);
+    expect(result.conflicts).toHaveLength(0);
+  });
+
+  it('should scope fingerprint-based UPDATE and DELETE to authenticated userId and conflict when owned by another user', async () => {
+    const otherUserId = '507f1f77bcf86cd799439099';
+    const findOneAndUpdateSpy = vi
+      .spyOn(TransactionModel, 'findOneAndUpdate')
+      .mockResolvedValue(null as any);
+
+    const result = await syncService.processPushChanges(mockUserId, [
+      {
+        queueId: 'q-cross-user-update',
+        entityId: 'tx-local-other-user',
+        entityType: 'TRANSACTION',
+        operation: 'UPDATE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          fingerprint: 'other-users-fp',
+          userId: otherUserId,
+          status: 'CONFIRMED',
+        },
+      },
+      {
+        queueId: 'q-cross-user-delete',
+        entityId: 'tx-local-other-user',
+        entityType: 'TRANSACTION',
+        operation: 'DELETE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          fingerprint: 'other-users-fp',
+        },
+      },
+    ]);
+
+    expect(result.syncedIds).toEqual([]);
+    expect(result.conflicts).toHaveLength(2);
+    expect(findOneAndUpdateSpy).toHaveBeenCalledTimes(2);
+    for (const call of findOneAndUpdateSpy.mock.calls) {
+      expect((call[0] as any).fingerprint).toBe('other-users-fp');
+      expect((call[0] as any).userId.toString()).toBe(mockUserId);
+    }
+  });
+
+  it('should record non-11000 CREATE errors in conflicts without swallowing them', async () => {
+    const validationErr = Object.assign(new Error('Transaction validation failed'), { code: 12345 });
+    vi.spyOn(TransactionModel, 'create').mockRejectedValueOnce(validationErr);
+
+    const result = await syncService.processPushChanges(mockUserId, [
+      {
+        queueId: 'q-bad-create-1',
+        entityId: 'tx-local-bad',
+        entityType: 'TRANSACTION',
+        operation: 'CREATE',
+        clientTimestamp: new Date().toISOString(),
+        payload: {
+          fingerprint: 'bad-fp-1',
+          amount: -10,
+          merchant: 'Bad',
+          bank: 'HDFC',
+          paymentMethod: 'UPI',
+          occurredAt: new Date().toISOString(),
+        },
+      },
+    ]);
+
+    expect(result.syncedIds).toEqual([]);
+    expect(result.conflicts).toEqual([
+      { queueId: 'q-bad-create-1', error: 'Transaction validation failed' },
+    ]);
+  });
 });

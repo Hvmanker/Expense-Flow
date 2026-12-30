@@ -11,6 +11,11 @@ const VerifyMagicLinkSchema = z.object({
   code: z.string().min(1, 'Verification code or token is required'),
 });
 
+const RegisterDeviceTokenSchema = z.object({
+  deviceToken: z.string().trim().min(8, 'deviceToken must be at least 8 characters').max(256),
+  deviceName: z.string().trim().min(1).max(100).optional(),
+});
+
 export class AuthController {
   private service = new AuthService();
 
@@ -77,13 +82,13 @@ export class AuthController {
    */
   login = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { email } = req.body;
-      if (!email) {
-        res.status(400).json({ success: false, error: 'Email is required' });
+      const parsed = SendMagicLinkSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: 'Invalid email address', details: parsed.error.format() });
         return;
       }
       // Issue magic link / dev OTP directly
-      const result = await this.service.sendMagicLink(email);
+      const result = await this.service.sendMagicLink(parsed.data.email);
       res.json({
         message: 'Please verify code via /api/v1/auth/magic-link/verify',
         ...result,
@@ -104,13 +109,22 @@ export class AuthController {
   registerDeviceToken = async (req: Request, res: Response): Promise<void> => {
     try {
       const userId = req.user?.id;
-      const { deviceToken, deviceName } = req.body;
-      if (!userId || !deviceToken) {
-        res.status(400).json({ success: false, error: 'Missing deviceToken or unauthenticated user session' });
+      if (!userId) {
+        res.status(401).json({ success: false, error: 'Unauthorized user session' });
         return;
       }
 
-      const record = await this.service.registerDeviceToken(userId, deviceToken, deviceName || 'iPhone');
+      const parsed = RegisterDeviceTokenSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: 'Invalid device token payload', details: parsed.error.format() });
+        return;
+      }
+
+      const record = await this.service.registerDeviceToken(
+        userId,
+        parsed.data.deviceToken,
+        parsed.data.deviceName || 'iPhone'
+      );
       res.json({ success: true, deviceToken: record.deviceToken });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Internal server error' });

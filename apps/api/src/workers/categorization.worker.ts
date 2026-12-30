@@ -8,18 +8,10 @@ import {
   TRANSACTION_CATEGORIZATION_QUEUE,
   CategorizationJobData,
   getCategorizationDeadLetterQueue,
+  getRedisConnectionOptions,
 } from '../queues/transaction.queue.js';
 
 let categorizationWorker: Worker<CategorizationJobData> | null = null;
-
-function getRedisConnectionOptions() {
-  const url = new URL(env.REDIS_URL);
-  return {
-    host: url.hostname || 'localhost',
-    port: parseInt(url.port || '6379', 10),
-    maxRetriesPerRequest: null,
-  };
-}
 
 export async function processCategorizationJob(job: Job<CategorizationJobData>): Promise<void> {
   const { transactionId, userId, rawSMS, merchant, amount, paymentMethod, bank } = job.data;
@@ -71,7 +63,11 @@ export async function processCategorizationJob(job: Job<CategorizationJobData>):
         reasoning = parsedAi.reasoning || 'Categorized by Ollama Qwen2.5';
         tags = Array.isArray(parsedAi.suggestedTags) ? parsedAi.suggestedTags : [];
         logger.info({ transactionId, category, confidence }, 'Ollama AI categorization successful');
+      } else {
+        throw new Error('Ollama response did not include a category');
       }
+    } else {
+      throw new Error(`Ollama returned HTTP ${response.status}`);
     }
   } catch (err: any) {
     logger.warn({ err: err.message, transactionId }, 'Ollama offline or timed out — applying canonical parser heuristics');

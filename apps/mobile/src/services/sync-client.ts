@@ -59,6 +59,11 @@ export class MobileSyncClient {
           await markQueueItemsSynced(pushRes.syncedIds);
           pushedCount = pushRes.syncedIds.length;
         }
+        if (pushRes.conflicts && pushRes.conflicts.length > 0) {
+          for (const conflict of pushRes.conflicts) {
+            errors.push(`conflict(${conflict.queueId}): ${conflict.error || 'Sync conflict'}`);
+          }
+        }
       } catch (pushErr: any) {
         console.warn('Sync Push warning (will retry on next sync loop):', pushErr.message);
         errors.push(`push: ${pushErr.message}`);

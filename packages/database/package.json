@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@expenseflow/shared-types": "workspace:*",
-    "mongoose": "^8.2.0"
+    "mongoose": "^8.24.13"
   },
   "devDependencies": {
     "migrate-mongo": "^14.0.7",

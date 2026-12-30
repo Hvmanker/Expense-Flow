@@ -19,11 +19,11 @@
     "bullmq": "^6.3.19",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.18.3",
+    "express": "^4.22.3",
     "helmet": "^8.3.0",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.2.0",
+    "mongoose": "^8.24.13",
     "nodemailer": "^10.1.7",
     "zod": "^3.22.4"
   },
